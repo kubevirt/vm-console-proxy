@@ -3,6 +3,7 @@ package tlsconfig
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,6 +123,9 @@ var _ = Describe("TlsConfig", func() {
 		fakeAuthConfig = &fakeAuth.FakeReader{
 			GetClientCAFunc: func() (*x509.CertPool, error) {
 				return testCertPool, nil
+			},
+			GetAllowedNamesFunc: func() ([]string, error) {
+				return nil, nil
 			},
 		}
 
@@ -333,6 +337,75 @@ var _ = Describe("TlsConfig", func() {
 
 		_, err := configWatch.GetConfig()
 		Expect(err).To(MatchError("error getting client CA"))
+	})
+
+	It("should fail if getting allowed names fails", func() {
+		fakeAuthConfig.GetAllowedNamesFunc = func() ([]string, error) {
+			return nil, fmt.Errorf("error getting allowed names")
+		}
+
+		configWatch.Reload()
+
+		_, err := configWatch.GetConfig()
+		Expect(err).To(MatchError("error getting allowed names"))
+	})
+
+	It("should not set VerifyPeerCertificate if allowed names are empty", func() {
+		fakeAuthConfig.GetAllowedNamesFunc = func() ([]string, error) {
+			return nil, nil
+		}
+
+		configWatch.Reload()
+
+		config, err := configWatch.GetConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(config.VerifyPeerCertificate).To(BeNil())
+	})
+
+	It("should allow a client certificate whose common name is in the allowed names", func() {
+		fakeAuthConfig.GetAllowedNamesFunc = func() ([]string, error) {
+			return []string{"allowed-name"}, nil
+		}
+
+		configWatch.Reload()
+
+		config, err := configWatch.GetConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(config.VerifyPeerCertificate).ToNot(BeNil())
+
+		leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "allowed-name"}}
+		Expect(config.VerifyPeerCertificate(nil, [][]*x509.Certificate{{leaf}})).To(Succeed())
+	})
+
+	It("should reject a client certificate whose common name is not in the allowed names", func() {
+		fakeAuthConfig.GetAllowedNamesFunc = func() ([]string, error) {
+			return []string{"allowed-name"}, nil
+		}
+
+		configWatch.Reload()
+
+		config, err := configWatch.GetConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(config.VerifyPeerCertificate).ToNot(BeNil())
+
+		leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "attacker"}}
+		err = config.VerifyPeerCertificate(nil, [][]*x509.Certificate{{leaf}})
+		Expect(err).To(MatchError(ContainSubstring(`common name "attacker" is not allowed`)))
+	})
+
+	It("should reject when no verified certificate chain is present", func() {
+		fakeAuthConfig.GetAllowedNamesFunc = func() ([]string, error) {
+			return []string{"allowed-name"}, nil
+		}
+
+		configWatch.Reload()
+
+		config, err := configWatch.GetConfig()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(config.VerifyPeerCertificate).ToNot(BeNil())
+
+		err = config.VerifyPeerCertificate(nil, nil)
+		Expect(err).To(MatchError(ContainSubstring("no verified client certificate chain")))
 	})
 })
 

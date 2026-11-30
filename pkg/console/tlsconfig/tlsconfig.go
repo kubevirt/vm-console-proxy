@@ -2,6 +2,7 @@ package tlsconfig
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -79,6 +80,11 @@ func (w *watch) GetConfig() (*tls.Config, error) {
 		return nil, err
 	}
 
+	allowedNames, err := w.authConfig.GetAllowedNames()
+	if err != nil {
+		return nil, err
+	}
+
 	w.lock.RLock()
 	defer w.lock.RUnlock()
 
@@ -89,14 +95,37 @@ func (w *watch) GetConfig() (*tls.Config, error) {
 		return nil, w.certError
 	}
 
-	return &tls.Config{
+	config := &tls.Config{
 		CipherSuites:     w.ciphers,
 		MinVersion:       w.minTlsVersion,
 		CurvePreferences: w.curvePreferences,
 		Certificates:     []tls.Certificate{*w.certificate},
 		ClientAuth:       tls.RequireAndVerifyClientCert,
 		ClientCAs:        clientCa,
-	}, nil
+	}
+
+	// Enforce requestheader-allowed-names: only client certificates
+	// whose Common Name is in the allow-list may assert identity headers.
+	// An empty list means any certificate validated by the requestheader client CA is allowed,
+	// which matches Kubernetes' aggregated API server semantics.
+	if len(allowedNames) > 0 {
+		config.VerifyPeerCertificate = verifyAllowedNames(allowedNames)
+	}
+
+	return config, nil
+}
+
+func verifyAllowedNames(allowedNames []string) func([][]byte, [][]*x509.Certificate) error {
+	return func(_ [][]byte, verifiedChains [][]*x509.Certificate) error {
+		if len(verifiedChains) == 0 || len(verifiedChains[0]) == 0 {
+			return fmt.Errorf("no verified client certificate chain")
+		}
+		commonName := verifiedChains[0][0].Subject.CommonName
+		if !slices.Contains(allowedNames, commonName) {
+			return fmt.Errorf("client certificate common name %q is not allowed", commonName)
+		}
+		return nil
+	}
 }
 
 func (w *watch) reloadTlsProfile() {
