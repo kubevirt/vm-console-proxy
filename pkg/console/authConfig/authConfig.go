@@ -28,6 +28,7 @@ const (
 	groupHeadersKey       = "requestheader-group-headers"
 	extraPrefixHeadersKey = "requestheader-extra-headers-prefix"
 	clientCaKey           = "requestheader-client-ca-file"
+	allowedNamesKey       = "requestheader-allowed-names"
 )
 
 type Reader interface {
@@ -35,6 +36,7 @@ type Reader interface {
 	GetGroupHeaders() ([]string, error)
 	GetExtraHeaderPrefixes() ([]string, error)
 	GetClientCA() (*x509.CertPool, error)
+	GetAllowedNames() ([]string, error)
 
 	Stop()
 }
@@ -94,6 +96,7 @@ type reader struct {
 	groupHeaders       []string
 	extraPrefixHeaders []string
 	clientCa           *x509.CertPool
+	allowedNames       []string
 }
 
 var _ Reader = &reader{}
@@ -124,6 +127,13 @@ func (r *reader) GetClientCA() (*x509.CertPool, error) {
 		return nil, err
 	}
 	return r.clientCa, nil
+}
+
+func (r *reader) GetAllowedNames() ([]string, error) {
+	if err := r.refreshCache(); err != nil {
+		return nil, err
+	}
+	return r.allowedNames, nil
 }
 
 func (r *reader) Stop() {
@@ -184,12 +194,25 @@ func (r *reader) refreshCache() error {
 		pool.AddCert(crt)
 	}
 
+	allowedNames, err := getOptionalStringsFromConfigMap(configMap, allowedNamesKey)
+	if err != nil {
+		return err
+	}
+
 	r.userHeaders = userHeaders
 	r.groupHeaders = groupHeaders
 	r.extraPrefixHeaders = extraPrefixHeaders
 	r.clientCa = pool
+	r.allowedNames = allowedNames
 	r.lastRevision = configMap.ResourceVersion
 	return nil
+}
+
+func getOptionalStringsFromConfigMap(configMap *v1.ConfigMap, key string) ([]string, error) {
+	if _, ok := configMap.Data[key]; !ok {
+		return nil, nil
+	}
+	return getStringsFromConfigMap(configMap, key)
 }
 
 func getStringsFromConfigMap(configMap *v1.ConfigMap, key string) ([]string, error) {

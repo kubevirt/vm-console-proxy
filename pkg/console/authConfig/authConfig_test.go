@@ -165,6 +165,36 @@ var _ = Describe("Auth config", func() {
 		}, time.Second, 100*time.Millisecond).
 			Should(MatchError(ContainSubstring(clientCaKey + " not found in configmap")))
 	})
+
+	It("should read allowed names from ConfigMap", func() {
+		allowedNames := []string{"front-proxy-client", "aggregator"}
+		allowedNamesJson, err := json.Marshal(allowedNames)
+		Expect(err).ToNot(HaveOccurred())
+
+		configMap.Data[allowedNamesKey] = string(allowedNamesJson)
+		fakeSource.Modify(configMap)
+
+		Eventually(func() ([]string, error) {
+			return authReader.GetAllowedNames()
+		}, time.Second, 100*time.Millisecond).
+			Should(ConsistOf(allowedNames))
+	})
+
+	It("should return empty allowed names if the key is absent", func() {
+		allowedNamesInConfig, err := authReader.GetAllowedNames()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(allowedNamesInConfig).To(BeEmpty())
+	})
+
+	It("should return empty allowed names if the key is an empty list", func() {
+		configMap.Data[allowedNamesKey] = "[]"
+		fakeSource.Modify(configMap)
+
+		Consistently(func() ([]string, error) {
+			return authReader.GetAllowedNames()
+		}, 500*time.Millisecond, 100*time.Millisecond).
+			Should(BeEmpty())
+	})
 })
 
 func TestAuthConfig(t *testing.T) {

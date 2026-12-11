@@ -11,6 +11,7 @@ type FakeReader struct {
 	GetGroupHeadersFunc        func() ([]string, error)
 	GetExtraHeaderPrefixesFunc func() ([]string, error)
 	GetClientCAFunc            func() (*x509.CertPool, error)
+	GetAllowedNamesFunc        func() ([]string, error)
 }
 
 func NewFakeReader() *FakeReader {
@@ -23,6 +24,9 @@ func NewFakeReader() *FakeReader {
 		},
 		GetExtraHeaderPrefixesFunc: func() ([]string, error) {
 			return []string{authConfig.DefaultExtraHeaderPrefix}, nil
+		},
+		GetAllowedNamesFunc: func() ([]string, error) {
+			return nil, nil
 		},
 	}
 }
@@ -55,6 +59,13 @@ func (f *FakeReader) GetClientCA() (*x509.CertPool, error) {
 		panic("Unexpected call to GetClientCA")
 	}
 	return f.GetClientCAFunc()
+}
+
+func (f *FakeReader) GetAllowedNames() ([]string, error) {
+	if f.GetAllowedNamesFunc == nil {
+		panic("Unexpected call to GetAllowedNames")
+	}
+	return f.GetAllowedNamesFunc()
 }
 
 func (f *FakeReader) Stop() {
