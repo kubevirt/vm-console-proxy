@@ -81,6 +81,11 @@ func (s *service) TokenHandler(request *restful.Request, response *restful.Respo
 
 	tokenRequestStatus, err := s.requestToken(request.Request.Context(), vm.Namespace, resourceName, params.duration)
 	if err != nil {
+		if errors.IsInvalid(err) {
+			// The API server rejected the requested token duration.
+			_ = response.WriteError(http.StatusBadRequest, fmt.Errorf("failed to request token: %w", err))
+			return
+		}
 		_ = response.WriteError(http.StatusInternalServerError, fmt.Errorf("failed to request token: %w", err))
 		return
 	}
