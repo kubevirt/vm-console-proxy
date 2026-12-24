@@ -20,6 +20,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	v1 "kubevirt.io/api/core/v1"
@@ -300,6 +302,35 @@ var _ = Describe("Service", func() {
 
 		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
 		Expect(recorder.Body.String()).To(ContainSubstring("failed to parse duration"))
+	})
+
+	It("should return bad request when the API server rejects the requested token duration", func() {
+		urlWithDuration, err := url.Parse("example.org/api?duration=5m")
+		Expect(err).ToNot(HaveOccurred())
+		request.Request.URL = urlWithDuration
+
+		apiClient.Fake.PrependReactor("create", "serviceaccounts/token", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.NewInvalid(
+				schema.GroupKind{Group: "authentication.k8s.io", Kind: "TokenRequest"},
+				"tokenrequest",
+				field.ErrorList{field.Invalid(field.NewPath("spec", "expirationSeconds"), 300, "may not specify a duration less than 10 minutes")},
+			)
+		})
+
+		testService.TokenHandler(request, response)
+
+		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
+		Expect(recorder.Body.String()).To(ContainSubstring("may not specify a duration less than 10 minutes"))
+	})
+
+	It("should return internal server error when the token request fails for another reason", func() {
+		apiClient.Fake.PrependReactor("create", "serviceaccounts/token", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, fmt.Errorf("connection refused")
+		})
+
+		testService.TokenHandler(request, response)
+
+		Expect(recorder.Code).To(Equal(http.StatusInternalServerError))
 	})
 
 	It("should return token with specified duration", func() {
